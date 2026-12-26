@@ -56,4 +56,4 @@ Release 包里的 `vendor/libredwg-web/wasm/*.wasm` 是**编译产物**。按 GP
    - 这份程序由用户触发、单独下载，不随调用方一起分发。
 
    所以调用方（长尾雀 Studio）不因为运行它而受 GPL 约束；而**这份程序本身**照 GPL 分发 ——
-   带许可文本、带对应源码、谁都能改了再用（`UMBRA_CAD_CONVERTER` 可以指向自己改的版本）。
+   带许可文本、带对应源码、谁都能改了再用（`QUETAIL_CAD_CONVERTER` 可以指向自己改的版本）。

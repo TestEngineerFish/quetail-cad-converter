@@ -26,7 +26,7 @@ const a = process.argv.slice(2);
    装配产物旁边没有那份 package.json，就读 build 用同一个 version 写下的 VERSION。
    括号里的许可字样保持 `GPL-3.0`，不在这里改口径。 */
 if (a.includes("--version")) {
-  console.log(`umbra-dwg2json ${converterVersion()} (libredwg-web 0.8.3, GPL-3.0)`);
+  console.log(`quetail-dwg2json ${converterVersion()} (libredwg-web 0.8.3, GPL-3.0)`);
   process.exit(0);
 }
 
@@ -35,13 +35,13 @@ function converterVersion() {
   const pkgPath = join(here, "..", "package.json");
   if (existsSync(pkgPath)) {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (pkg?.name === "umbra-cad-converter" && typeof pkg.version === "string" && pkg.version !== "") {
+    if (pkg?.name === "quetail-cad-converter" && typeof pkg.version === "string" && pkg.version !== "") {
       return pkg.version;
     }
   }
   const versionFile = join(here, "VERSION");
   if (existsSync(versionFile)) {
-    const match = /^umbra-cad-converter\s+(\S+)\s*$/.exec(readFileSync(versionFile, "utf8").trim());
+    const match = /^quetail-cad-converter\s+(\S+)\s*$/.exec(readFileSync(versionFile, "utf8").trim());
     if (match) return match[1];
   }
   console.error("找不到转换器版本");
