@@ -8,7 +8,7 @@
  */
 import { execFileSync, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 /* ⚠️ 整行都要对上，不能只查「有一行、里面有 GPL」。
    0.1.2 时 package.json 已是 0.1.2，`--version` 仍印 0.1.1，旧判据照样全绿。
    许可口径停在这一句里的 `GPL-3.0`，不要改成别的写法。 */
-const expectedVersionLine = `umbra-dwg2json ${pkg.version} (libredwg-web 0.8.3, GPL-3.0)`;
+const expectedVersionLine = `quetail-dwg2json ${pkg.version} (libredwg-web 0.8.3, GPL-3.0)`;
 const run = promisify(execFile);
 let pass = 0; const bad = [];
 const ok = (c, what, detail = "") => { if (c) { pass++; console.log(`  ✓ ${what}${detail ? `  ${detail}` : ""}`); } else { bad.push(what); console.log(`  ✗ ${what}${detail ? `  ${detail}` : ""}`); } };
@@ -47,7 +47,7 @@ async function contract(label, exe) {
   ok(n.code !== 0 && /用法|usage/i.test(n.err), "参数不全 → 非 0 退出码 + stderr 给用法",
      `code=${n.code} err=${JSON.stringify(n.err.trim().slice(0, 60))}`);
 
-  const box = mkdtempSync(join(tmpdir(), "ucc-self-"));
+  const box = mkdtempSync(join(tmpdir(), "quetail-cad-self-"));
   const miss = await call(exe, ["--in", join(box, "不存在.dwg"), "--out", join(box, "o.json")]);
   /* ⚠️ 判准是**「说了为什么」**，不只是「失败了」。
      一句没有内容的错误信息比没有错误信息更糟：它看起来像已经解释过了。 */
@@ -63,7 +63,7 @@ async function contract(label, exe) {
      `code=${j.code} err=${JSON.stringify(j.err.trim().slice(0, 80))}`);
 }
 
-console.log("umbra-cad-converter 契约自测");
+console.log("quetail-cad-converter 契约自测");
 await contract("① 源码（src/dwg2json.mjs）", join(ROOT, "src", "dwg2json.mjs"));
 
 /* ── ② 装配出来的产物 ── */
@@ -74,7 +74,10 @@ if (!tar) {
   console.log("  — 没有 dist/*.tar.gz，这一节整块跳过（先 `npm run build`）");
   ok(false, "② **跳过不算通过** —— 发版前必须跑过这一节，不然改写 import 错了没人知道");
 } else {
-  const box = mkdtempSync(join(tmpdir(), "ucc-pkg-"));
+  // 用独立的父目录模拟旧包元数据，不读取或改写临时目录上层的 package.json。
+  const sandbox = mkdtempSync(join(tmpdir(), "quetail-cad-pkg-"));
+  const box = join(sandbox, "dwg2json");
+  mkdirSync(box);
   execFileSync("tar", ["-xzf", join(dist, tar), "-C", box, "--strip-components", "1"], { stdio: "inherit" });
   ok(existsSync(join(box, "dwg2json.mjs")), "产物里有 `dwg2json.mjs`");
   ok(existsSync(join(box, "LICENSE")) && existsSync(join(box, "NOTICE.md")),
@@ -89,8 +92,8 @@ if (!tar) {
   const said = readFileSync(join(dist, `${tar}.sha256`), "utf8").trim().split(/\s+/)[0];
   ok(sha === said, "**`.sha256` 文件里写的就是这个包的哈希**（Studio 要按它校验）", `${sha.slice(0, 16)}…`);
   ok(tar === `dwg2json-${pkg.version}.tar.gz`, "包名仍是 `dwg2json-<版本>.tar.gz`", tar);
-  ok(readFileSync(join(box, "VERSION"), "utf8") === `umbra-cad-converter ${pkg.version}\n`,
-     "VERSION 仍是一行 `umbra-cad-converter <版本>`");
+  ok(readFileSync(join(box, "VERSION"), "utf8") === `quetail-cad-converter ${pkg.version}\n`,
+     "VERSION 仍是一行 `quetail-cad-converter <版本>`");
   const packed = ustarMembers(gunzipSync(readFileSync(join(dist, tar))));
   const fixedMtime = Date.parse("2026-01-01T00:00:00Z") / 1000;
   ok(packed.length > 0 && packed.every((m) => m.uid === 0 && m.gid === 0 && m.magic.startsWith("ustar") && m.mtime === fixedMtime),
@@ -99,6 +102,25 @@ if (!tar) {
   ok(packed.every((m) => m.typeflag !== "x" && m.typeflag !== "g"), "没有 pax 扩展头（发布格式不变）");
   /* ⚠️ 产物也要过**同一套契约** —— 这一节的全部意义在这里。 */
   await contract("  产物的契约（和源码同一套判据）", join(box, "dwg2json.mjs"));
+  // 只在这次解包的副本里构造相近包名。刻意采用不同版本号，防止错误地读了另一处却通过。
+  const checkVersion = async (version, label) => {
+    const v = await call(join(box, "dwg2json.mjs"), ["--version"]);
+    ok(v.code === 0 && v.out.trim() === expectedVersionLine.replace(pkg.version, version), label, v.out.trim());
+  };
+  writeFileSync(join(box, "VERSION"), "quetail-cad-converter-preview 0.1.1\n");
+  const lookalike = await call(join(box, "dwg2json.mjs"), ["--version"]);
+  ok(lookalike.code !== 0 && !lookalike.out && lookalike.err.includes("找不到转换器版本"), "拒绝同前缀的其他转换器 VERSION");
+  writeFileSync(join(box, "VERSION"), "quetail-cad-converter 0.1.1\n");
+  writeFileSync(join(sandbox, "package.json"), JSON.stringify({ name: "quetail-cad-converter-preview", version: "0.1.2" }));
+  await checkVersion("0.1.1", "同前缀的其他包名不覆盖有效的 VERSION");
+  writeFileSync(join(sandbox, "package.json"), JSON.stringify({ name: "quetail-cad-converter", version: "0.1.2" }));
+  await checkVersion("0.1.2", "源码版本优先于 VERSION");
+  writeFileSync(join(sandbox, "package.json"), JSON.stringify({ name: "other-package", version: "9.9.9" }));
+  await checkVersion("0.1.1", "无关的 package.json 不覆盖 VERSION");
+  writeFileSync(join(box, "VERSION"), "other-converter 9.9.9\n");
+  const invalidVersion = await call(join(box, "dwg2json.mjs"), ["--version"]);
+  ok(invalidVersion.code !== 0 && !invalidVersion.out && invalidVersion.err.includes("找不到转换器版本"),
+     "拒绝无关的旧版本标记");
   console.log(`\n  产物 ${statSync(join(dist, tar)).size} 字节 · 解包 ${files.length} 个文件`);
 }
 
@@ -228,11 +250,12 @@ console.log("\n④ 打包参数（GNU tar 与 macOS bsdtar 各一组，不混用
   try { help = execFileSync("tar", ["--help"], { encoding: "utf8" }); }
   catch (error) { help = `${error.stdout ?? ""}\n${error.stderr ?? ""}`; }
   const flavor = tarFlavor();
-  ok(flavor === tarFlavorFromHelp(help) && (flavor === "gnu" || flavor === "bsd"),
-     "当前 tar 能识别，且和 `tar --help` 一致", flavor);
+  const byHelp = tarFlavorFromHelp(help);
+  ok((byHelp === "unknown" || flavor === byHelp) && (flavor === "gnu" || flavor === "bsd"),
+     "当前 tar 能识别，有明确帮助参数时保持一致", flavor);
 
-  const stage = mkdtempSync(join(tmpdir(), "ucc-tar-stage-"));
-  const scratch = mkdtempSync(join(tmpdir(), "ucc-tar-out-"));
+  const stage = mkdtempSync(join(tmpdir(), "quetail-cad-tar-stage-"));
+  const scratch = mkdtempSync(join(tmpdir(), "quetail-cad-tar-out-"));
   writeFileSync(join(stage, "hello.txt"), "hi\n");
   const filelist = join(scratch, "filelist.txt");
   const archive = join(scratch, "pkg.tar");

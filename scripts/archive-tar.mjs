@@ -39,7 +39,15 @@ export function tarFlavorFromHelp(help) {
 }
 
 export function tarFlavor() {
-  return tarFlavorFromHelp(tarHelpText());
+  const byHelp = tarFlavorFromHelp(tarHelpText());
+  if (byHelp !== "unknown") return byHelp;
+  // 部分 macOS bsdtar 的 --help 只列出常用参数；只接受明确的版本标识。
+  try {
+    const v = execFileSync("tar", ["--version"], { encoding: "utf8" });
+    if (/^bsdtar\b/m.test(v)) return "bsd";
+    if (/^tar \(GNU tar\)/m.test(v)) return "gnu";
+  } catch { /* 不猜未知实现。 */ }
+  return "unknown";
 }
 
 export function releaseTarArgs({ stage, archive, filelist, flavor = tarFlavor() }) {

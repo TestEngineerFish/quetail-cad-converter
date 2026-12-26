@@ -1,11 +1,18 @@
 # quetail-cad-converter
 
-把 **dwg 读成 JSON** 的一个小程序。给长尾雀 Studio
+把 **dwg 读成 JSON** 的一个小程序。给长尾雀工坊
 的 CAD 链路当**可选组件**用：Studio 自己不带它，要看 dwg 的时候按需下载。
 
 **许可：GPL-3.0-or-later**（`LICENSE`）。为什么是 GPL 见 `NOTICE.md`。
 
 ---
+
+## 名称和版本约定
+
+转换器可独立检出和运行。
+工坊本地调试时用 `QUETAIL_CAD_CONVERTER` 指向自建转换器。
+`--version` 统一显示 `quetail-dwg2json`，只识别 `quetail-cad-converter` 包名及该前缀的 `VERSION`。命令行参数、输出结构、归档文件名保持不变。
+更名会改变归档字节。当前版本号仅用于隔离验证，不能替换同版本的已发布包。正式发布需另行确认新版本及工坊的下载地址与校验值。
 
 ## 为什么它是一个单独的仓库、单独的进程
 

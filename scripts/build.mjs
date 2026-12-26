@@ -59,7 +59,7 @@ sweep(join(PKG, "vendor", "libredwg-web"));
 /* ③ 许可必须随产物走 —— GPL 要求分发时带上许可与来源。 */
 cpSync(join(ROOT, "LICENSE"), join(PKG, "LICENSE"));
 cpSync(join(ROOT, "NOTICE.md"), join(PKG, "NOTICE.md"));
-writeFileSync(join(PKG, "VERSION"), `umbra-cad-converter ${version}\n`);
+writeFileSync(join(PKG, "VERSION"), `quetail-cad-converter ${version}\n`);
 
 /* ④ 扫一遍：不许有图纸，不许带这台机器的绝对路径。 */
 const all = [];
@@ -103,4 +103,4 @@ const sha = createHash("sha256").update(readFileSync(tarPath)).digest("hex");
 writeFileSync(`${tarPath}.sha256`, `${sha}  ${tarName}\n`);
 console.log(`✓ dist/${tarName}  ${statSync(tarPath).size} 字节`);
 console.log(`  sha256  ${sha}`);
-console.log(`\n把这两个文件传成 v${version} 的 Release 资产，并把 sha256 写进 Studio 的 server/src/cad/install.ts。`);
+console.log(`\n本地装配完成。发布前须确认 v${version} 为新版本，禁止覆盖已发布的同版文件。授权后按 README 逐项核对归档、对应源码和工坊固定校验值。`);
