@@ -8,7 +8,7 @@
  */
 import { execFileSync, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +61,24 @@ async function contract(label, exe) {
   const j = await call(exe, ["--in", junk, "--out", join(box, "j.json")]);
   ok(j.code !== 0 && j.err.trim().length > 0, "**喂一份不是 dwg 的文件 → 非 0 + 说得出话**（不是崩在栈里）",
      `code=${j.code} err=${JSON.stringify(j.err.trim().slice(0, 80))}`);
+
+  /* CLI 面向用户：stderr 会原样进 Studio，所以失败路径不许把 node 堆栈端出去；
+     输出要么完整改名成功，要么原文件原样留着，不能留半份 JSON。 */
+  const clean = (r) => !String(r.err).split("\n").some((l) => l.startsWith("    at "));
+  const noout = await call(exe, ["--in", junk, "--out"]);
+  ok(noout.code === 2 && clean(noout) && /out|输出|用法/.test(noout.err), "`--out` 缺值 → 退出码 2 + 人话，无堆栈", `code=${noout.code} err=${JSON.stringify(noout.err.trim().slice(0, 70))}`);
+  const dirin = await call(exe, ["--in", box, "--out", join(box, "dir.json")]);
+  ok(dirin.code === 2 && clean(dirin) && !existsSync(join(box, "dir.json")), "`--in` 是目录 → 退出码 2 + 人话，无输出", `code=${dirin.code} err=${JSON.stringify(dirin.err.trim().slice(0, 70))}`);
+  const big = join(box, "太大.dwg");
+  writeFileSync(big, ""); truncateSync(big, 257 * 1024 * 1024);   // 稀疏文件：不占数据块，不真写 257 MiB
+  const over = await call(exe, ["--in", big, "--out", join(box, "big.json")]);
+  ok(over.code === 4 && clean(over) && !existsSync(join(box, "big.json")), "输入超过 256 MiB → 退出码 4 + 人话，无输出", `code=${over.code} err=${JSON.stringify(over.err.trim().slice(0, 70))}`);
+  const rodir = join(box, "只读"); mkdirSync(rodir);
+  const keep = join(rodir, "keep.json"); writeFileSync(keep, "原来的内容");
+  chmodSync(rodir, 0o500);
+  const wr = await call(exe, ["--in", junk, "--out", keep]);
+  chmodSync(rodir, 0o700);
+  ok(wr.code !== 0 && clean(wr) && readFileSync(keep, "utf8") === "原来的内容", "输出写不进去 → 非 0 + 人话，原输出不被破坏", `code=${wr.code} err=${JSON.stringify(wr.err.trim().slice(0, 70))}`);
 }
 
 console.log("quetail-cad-converter 契约自测");
