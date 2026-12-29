@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { releaseTarArgs } from "./archive-tar.mjs";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -93,8 +93,20 @@ touchAll(STAGE); utimesSync(STAGE, FIXED, FIXED);
 execFileSync("tar", releaseTarArgs({ stage: STAGE, archive: pkgTar, filelist }), {
   stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" },
 });
-// gzip -n：不把文件名和时间戳写进 gz 头
-execFileSync("sh", ["-c", `gzip -9 -n -c "${pkgTar}" > "${tarPath}"`], { stdio: "inherit" });
+// gzip -n：不把文件名和时间戳写进 gz 头。输出重定向直接交给 fd，不能再过 `sh -c`：
+// 检出路径或版本号里的 `$()` / 反引号会被 shell 当成命令执行，构建机即被注入。
+try {
+  const fd = openSync(tarPath, "w");
+  try {
+    execFileSync("gzip", ["-9", "-n", "-c", pkgTar], { stdio: ["ignore", fd, "inherit"] });
+  } finally {
+    closeSync(fd);
+  }
+} catch (e) {
+  // gzip 失败时删掉残缺包，避免后面的 sha256 把半截产物算成“成功结果”。
+  rmSync(tarPath, { force: true });
+  throw e;
+}
 rmSync(pkgTar);
 rmSync(filelist);
 rmSync(STAGE, { recursive: true, force: true });
