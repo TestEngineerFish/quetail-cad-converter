@@ -10,7 +10,7 @@
  *    `--in <abs.dwg> --out <abs.json>`  → 写 JSON，退出码 0；读不了就非 0 + stderr
  */
 import { LibreDwg, Dwg_Error } from "@mlightcad/libredwg-web";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 /* ⚠️ 实体映射搬进 `ent.mjs` 了（0.1.1）：那一段是这个转换器里**唯一有分支的地方**，
@@ -77,17 +77,37 @@ const warnings = [];
 const FATAL = 128;                         // libredwg 自己的分界线
 const ERR_NAMES = Object.entries(Dwg_Error).filter(([, v]) => typeof v === "number");
 const decode = (code) => ERR_NAMES.filter(([, v]) => code & v).map(([k]) => k);
+/** 输入体积上限。32 位 WASM 内存约 4 GiB，而 DWG 解开后实体结构会膨胀数倍；
+ *  256 MiB 已经远超常见户型图，留足余量，比让 WASM 撞到内存边缘再吐栈安全。 */
+const MAX_INPUT_BYTES = 256 * 1024 * 1024;
+/** 统一的人话出口：stderr 会被 Studio 原样转给用户，这里绝不抛裸栈。 */
+const fail = (message, code) => { console.error(message); process.exit(code); };
 
 /* ⚠️ 自己先看一眼文件在不在 —— 不看的话 `readFileSync` 吐的是 node 的栈，
    而**调用方会把 stderr 原样转给用户**（Studio 的 `raw.ts` 就是这么做的，刻意的：
    改写对端的话等于把「版本太新」说成「出错了」）。
    > 一句原样转述出去的错误信息，写得像不像人话，决定了用户看到的是提示还是栈。 */
-const inPath = a[inAt + 1];
-if (!inPath) { console.error("用法：--in <x.dwg> --out <y.json>"); process.exit(2); }
-if (!existsSync(inPath)) { console.error(`找不到这个文件：${inPath}`); process.exit(2); }
+const inPath = a[inAt + 1], outPath = a[outAt + 1];
+if (!inPath || inPath.startsWith("--") || !outPath || outPath.startsWith("--")) fail("用法：--in <x.dwg> --out <y.json>（两个路径都要填完整）", 2);
+if (!existsSync(inPath)) fail(`找不到这个文件：${inPath}`, 2);
+let st;
+try { st = statSync(inPath); } catch { fail(`读不了这个文件：${inPath}`, 2); }
+if (!st.isFile()) fail(`输入不是普通文件：${inPath}`, 2);
+if (st.size > MAX_INPUT_BYTES) fail(`这份 dwg 有 ${(st.size / 1024 / 1024).toFixed(1)} MiB，超过转换器上限 256 MiB`, 4);
 
-const dwg = await LibreDwg.create();
-const buf = readFileSync(inPath);
+/* 先确认输出目录真的可写，再花时间解析。写不进去不是图纸坏了，按参数 / 文件系统问题报；
+   最终落盘仍然走临时文件 + rename，失败时原输出一个字节都不动。 */
+const outDir = dirname(outPath);
+try {
+  const probe = join(outDir, `.dwg2json-write-${process.pid}`);
+  const fd = openSync(probe, "wx");
+  closeSync(fd);
+  unlinkSync(probe);
+} catch { fail(`输出目录写不进去：${outDir}`, 2); }
+
+let dwg, buf;
+try { dwg = await LibreDwg.create(); } catch { fail("转换器组件启动失败", 4); }
+try { buf = readFileSync(inPath); } catch { fail(`读不了这个文件：${inPath}`, 2); }
 
 /* ⚠️ **不走封装的 `dwg_read_data()`** —— 它把 `result.error` 吞掉（见上）。
    `LibreDwg` 是个 Proxy，认不出来的属性直接转给 WASM 实例，所以 `FS` 和
@@ -95,10 +115,15 @@ const buf = readFileSync(inPath);
    ⚠️ WASM 里那个文件名固定叫 `tmp.dwg`（封装层用的也是它）—— 它在 WASM 自己的
    内存 FS 里，和盘上无关，不会碰到用户的任何文件。 */
 const FS_NAME = "tmp.dwg";
-dwg.FS.writeFile(FS_NAME, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
 let res;
-try { res = dwg.dwg_read_file(FS_NAME); }
-finally { if (dwg.FS.analyzePath(FS_NAME, false).exists) dwg.FS.unlink(FS_NAME); }
+try {
+  dwg.FS.writeFile(FS_NAME, new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+  res = dwg.dwg_read_file(FS_NAME);
+} catch {
+  fail("这份 dwg 读不开 —— 多半是文件损坏或不是支持的 DWG", 3);
+} finally {
+  try { if (dwg.FS.analyzePath(FS_NAME, false).exists) dwg.FS.unlink(FS_NAME); } catch { /* 清理内存文件失败不影响用户结果 */ }
+}
 const code = Number(res?.error ?? 0);
 if (code & Dwg_Error.OUTOFMEM) {
   console.error(`这份 dwg 太大，转换器的内存不够（libredwg 错误码 ${code}：${decode(code).join("+")}）`);
@@ -117,7 +142,11 @@ if (code > 0) {
     + " —— 图能看，但可能有实体丢了或位置不对");
 }
 const ver = dwg.dwg_get_version_type(ptr), cp = dwg.dwg_get_codepage(ptr);
-const { database: db, stats } = dwg.convertEx(ptr);
+let converted;
+try { converted = dwg.convertEx(ptr); } catch {
+  fail("这份 dwg 读不开 —— 多半是文件损坏或不是支持的 DWG", 3);
+}
+const { database: db, stats } = converted;
 
 let unknown = 0;
 /** ⚠️ **`unknown` 是一个数字，没人会去看它由哪些类型组成。**
@@ -157,4 +186,11 @@ const doc = {
     skipped, ...(warnings.length ? { warnings } : {}),
   },
 };
-writeFileSync(a[outAt + 1], JSON.stringify(doc));
+const tmpOut = `${outPath}.tmp-${process.pid}`;
+try {
+  writeFileSync(tmpOut, JSON.stringify(doc));
+  renameSync(tmpOut, outPath);
+} catch {
+  rmSync(tmpOut, { force: true });
+  fail(`输出写不进去：${outPath}`, 2);
+}
