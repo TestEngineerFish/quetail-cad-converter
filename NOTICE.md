@@ -7,6 +7,7 @@
 | `vendor/libredwg-web/` | [`@mlightcad/libredwg-web`](https://github.com/mlightcad/libredwg-web) 0.8.3（npm 包，原样 vendor） | 它的 `package.json` 写 `GPL-3.0` |
 | 它里面的 `*.wasm` | [GNU LibreDWG](https://www.gnu.org/software/libredwg/) 编译出来的 WebAssembly | **GPL-3.0-or-later** |
 | `src/dwg2json.mjs` | 本仓库 | GPL-3.0-or-later |
+| `src/ent.mjs` | 本仓库 | GPL-3.0-or-later |
 
 ## ⚠️ 两处许可标注不一致，照实记下来
 

@@ -68,8 +68,13 @@ const all = [];
 } })(PKG);
 const drawings = all.filter((p) => /\.(dwg|dxf|rvt|skp)$/i.test(p));
 if (drawings.length) { console.error("✗ 产物里有图纸：" + drawings.join(" ")); process.exit(1); }
-const home = process.env.HOME ?? "/Users";
-const leaks = all.filter((p) => /\.(mjs|js|json|md|txt)$/.test(p) && readFileSync(p, "utf8").includes(home));
+/* quetail-cad-converter#15：`??` 只挡 undefined —— `HOME=""`（CI 里真实存在）时
+   `includes("")` 对一切文本恒真，构建必败。空串同样要回退。 */
+const home = process.env.HOME || "/Users";
+/* quetail-cad-converter#15：无后缀的产物文件（VERSION / LICENSE）原来漏扫 —— 它们一样是文本，
+   一样可能带本机路径。反过来二进制（wasm）不能按 utf8 读，按后缀白名单扫会漏、按全部扫会误伤，
+   就按「黑名单已知的二进制后缀除外」扫。 */
+const leaks = all.filter((p) => !/\.(wasm|gz|tar|png|ico)$/i.test(p) && readFileSync(p, "utf8").includes(home));
 if (leaks.length) { console.error("✗ 产物里带了本机绝对路径：" + leaks.map((p) => relative(PKG, p)).join(" ")); process.exit(1); }
 
 /* ⑤ 打包。⚠️ 尽量可复现：排序 + 固定 uid/gid/mtime + gzip 不写时间戳。
