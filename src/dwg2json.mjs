@@ -34,10 +34,14 @@ function converterVersion() {
   const here = dirname(fileURLToPath(import.meta.url));
   const pkgPath = join(here, "..", "package.json");
   if (existsSync(pkgPath)) {
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (pkg?.name === "quetail-cad-converter" && typeof pkg.version === "string" && pkg.version !== "") {
-      return pkg.version;
-    }
+    /* quetail-cad-converter#15：解包运行环境里产物目录的**上一级**可能恰好躺着一份损坏的 package.json
+       （跟转换器毫无关系的一份）—— JSON.parse 抛出去就是未捕获崩溃，而旁边明明有可靠的 VERSION。 */
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+      if (pkg?.name === "quetail-cad-converter" && typeof pkg.version === "string" && pkg.version !== "") {
+        return pkg.version;
+      }
+    } catch { /* 损坏的 package.json 当它没有，落到 VERSION */ }
   }
   const versionFile = join(here, "VERSION");
   if (existsSync(versionFile)) {
