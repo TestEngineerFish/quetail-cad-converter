@@ -233,6 +233,32 @@ console.log("\n③ 实体映射（自拟数据，不用 dwg）");
   ok(pl && pl.t === "LWPOLYLINE" && pl.closed === true, "`POLYLINE2D` 照旧认得（曾经吃掉 52 条线）");
   ok(ent({ type: "HATCH", layer: "填充" }) === null, "认不出的类型照旧回 null（计进 `skipped`，按类型分开记）");
 
+  /* skipped 必须是无原型字典：异常类型叫 "toString" 时，普通对象的原型链会把原生函数拼进计数（#14） */
+  const dwgSrc = readFileSync(new URL("../src/dwg2json.mjs", import.meta.url), "utf8");
+  ok(/Object\.create\(null\)/.test(dwgSrc) && !/const skipped = \{\};/.test(dwgSrc),
+     "`skipped` 是无原型字典（类型叫 toString / constructor 也不会把计数拼成字符串）");
+  {  const sk = Object.create(null); const t = "toString";
+     sk[t] = (sk[t] ?? 0) + 1;
+     ok(sk[t] === 1, "行为钉：无原型字典对 \"toString\" 计数得 1（普通对象会拼出 \"function toString()…1\"）", String(sk[t])); }
+
+  /* ── quetail-cad-converter#14：非有限数不穿透、原型属性名不坏计数 ── */
+  /* 畸形 DWG 里真实存在 NaN / Infinity（libredwg 按 IEEE 754 原样解出来）。
+     `JSON.stringify(NaN)` 是 null —— 穿透出去下游拿到的就是 \`a: [null, null]\`。 */
+  ok(ent({ type: "CIRCLE", layer: "L", center: { x: NaN, y: 0 }, radius: 100 }) === null,
+     "圆心 NaN：整个实体丢掉（归零会把它悄悄挪到原点，假几何比没有更坏）");
+  ok(ent({ type: "CIRCLE", layer: "L", center: { x: 0, y: 0 }, radius: Infinity }) === null,
+     "半径 Infinity：整个实体丢掉");
+  ok(ent({ type: "LINE", layer: "L", startPoint: { x: 0, y: 0 }, endPoint: { x: Infinity, y: 1 } }) === null,
+     "LINE 端点 Infinity 同样丢");
+  const finiteEllipse = ent({ type: "ELLIPSE", center: { x: 0, y: 0 }, majorAxisEndPoint: { x: 100, y: 0 }, axisRatio: Infinity });
+  ok(finiteEllipse === null, "轴比 Infinity 的椭圆不吐（num 归零后被 !(ratio>0) 拦住）");
+  /* 非关键数值（角度）非有限时 num 归零：输出必须是有限数，序列化不出 null */
+  const arcNan = ent({ type: "ARC", layer: "L", center: { x: 0, y: 0 }, radius: 50, startAngle: NaN, endAngle: 2 });
+  ok(arcNan && arcNan.a0 === 0 && Number.isFinite(arcNan.a1),
+     "角度 NaN 归零 —— 输出永远是有限数（JSON 里不出 null）", JSON.stringify(arcNan));
+  ok(JSON.stringify(ent({ type: "ARC", layer: "L", center: { x: 1, y: 2 }, radius: 3, startAngle: 0, endAngle: 1 })).indexOf("null") === -1,
+     "正常 ARC 序列化没有 null（回归钉）");
+
   /* ⚠️ **映射只有一处**：块里的实体和顶层走的是同一个 `conv()` → `ent()`。
      这一条钉的不是行为而是结构 —— 哪天有人在 `dwg2json.mjs` 里又写一个 switch，
      块里的椭圆就会和顶层的分叉，而那种分叉在读数上长得像「块里的没认出来」。 */

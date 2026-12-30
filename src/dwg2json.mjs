@@ -152,7 +152,9 @@ let unknown = 0;
 /** ⚠️ **`unknown` 是一个数字，没人会去看它由哪些类型组成。**
  *  4003 这个数会让用户以为图读坏了，而其中 1765 个是标注、860 个是填充 ——
  *  两样我们本来就不需要。按类型分开记，让 Studio 那边能说人话。 */
-const skipped = {};
+/* quetail-cad-converter#14：必须是无原型字典 —— 异常实体类型若叫 "toString" / "constructor"，
+   `(skipped[t] ?? 0) + 1` 会把原型上的原生函数拼成字符串，计数值类型当场坏掉。 */
+const skipped = Object.create(null);
 const conv = (list) => {
   const out = [];
   for (const e of list ?? []) {

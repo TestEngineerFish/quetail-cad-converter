@@ -20,8 +20,24 @@
  *  > **会反复调的规则，不该住在一个「改一次要发一次版」的地方。**
  */
 
-export const num = (v) => (typeof v === "bigint" ? Number(v) : typeof v === "number" ? v : 0);
-export const xy = (p) => (p ? [num(p.x), num(p.y)] : null);
+/* quetail-cad-converter#14：`typeof NaN === "number"` —— 畸形 DWG 里的 NaN / Infinity 会被原样透传，
+   而 JSON.stringify 把它们写成 null，下游拿到 `a: [null, null]` 就是 NaN/空指针温床。
+   num 必须永远不吐非有限数：非有限 → 0（连 type 都不是 number 的原本就归 0，同一类兜底）。 */
+export const num = (v) => {
+  const n = typeof v === "bigint" ? Number(v) : typeof v === "number" ? v : 0;
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 原始值是不是「是个数，但不是有限数」。关键坐标拿它判：见 xy。 */
+const nonfinite = (v) => (typeof v === "number" || typeof v === "bigint") && !Number.isFinite(Number(v));
+
+export const xy = (p) => {
+  if (!p) return null;
+  /* quetail-cad-converter#14：关键坐标不能靠 num 归零 —— 那会把实体悄悄挪到原点，
+     一份「看起来有内容」的假几何比没有更坏。丢掉这个实体，让 unknown/skipped 计数说话。 */
+  if (nonfinite(p.x) || nonfinite(p.y)) return null;
+  return [num(p.x), num(p.y)];
+};
 
 /** 挤出方向是不是默认的 (0,0,1)。不是默认的那一条要带出去（镜像的椭圆 z 是 -1）。 */
 const defaultExtrusion = (e) => {
@@ -40,8 +56,8 @@ export function ent(e) {
       const v = (e.vertices ?? []).map(xy).filter(Boolean);
       return v.length >= 2 ? { t: "LWPOLYLINE", l, v, ...(e.closed || (num(e.flag) & 1) ? { closed: true } : {}) } : null;
     }
-    case "ARC": { const c = xy(e.center); return c ? { t: "ARC", l, c, r: num(e.radius), a0: num(e.startAngle), a1: num(e.endAngle) } : null; }
-    case "CIRCLE": { const c = xy(e.center); return c ? { t: "CIRCLE", l, c, r: num(e.radius) } : null; }
+    case "ARC": { const c = xy(e.center); return c && !nonfinite(e.radius) ? { t: "ARC", l, c, r: num(e.radius), a0: num(e.startAngle), a1: num(e.endAngle) } : null; }
+    case "CIRCLE": { const c = xy(e.center); return c && !nonfinite(e.radius) ? { t: "CIRCLE", l, c, r: num(e.radius) } : null; }
     /* ⚠️⚠️ **ELLIPSE 这一支 0.1.1 才有**（sam 2026-11-01 实测：一张真图上 19 个全进 unknown，
        界面上报「有 21 个实体没认出来」）。圆形家具、椭圆灯具、圆桌都可能是它。
        字段名取自 libredwg-web 0.8.3 自己的类型声明（`DwgEllipseEntity`）：
@@ -53,7 +69,8 @@ export function ent(e) {
       const c = xy(e.center), ma = xy(e.majorAxisEndPoint ?? e.majorAxis ?? e.majorAxisVector);
       if (!c || !ma) return null;
       const ratio = num(e.axisRatio ?? e.minorToMajorRatio);
-      /* 轴比为 0 的椭圆退化成一条线段 —— 吐出去也没用，而且后面除它会出 NaN */
+      /* 轴比为 0 的椭圆退化成一条线段 —— 吐出去也没用，而且后面除它会出 NaN。
+         NaN / Infinity 的轴比在 num 里已归零，同样被这一道拦住（quetail-cad-converter#14）。 */
       if (!(ratio > 0) || (ma[0] === 0 && ma[1] === 0)) return null;
       const a0 = num(e.startAngle), a1 = num(e.endAngle);
       return { t: "ELLIPSE", l, c, ma, ratio, a0, a1,
